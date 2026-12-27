@@ -90,10 +90,10 @@ jobs:
           done
           echo "Android SDK 35 licenses accepted & packages verified."
 
-      - name: Setup Gradle 8.11.1
+      - name: Setup Gradle 8.9
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.11.1'
+          gradle-version: '8.9'
       
       - name: Verify Gradle Installation
         run: gradle --version --no-daemon

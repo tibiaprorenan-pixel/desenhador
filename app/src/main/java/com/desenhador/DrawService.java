@@ -15,6 +15,7 @@ public class DrawService extends AccessibilityService {
     private RectF area;
     private boolean running;
     private int job;
+    private int brush = 14;
 
     @Override public void onAccessibilityEvent(AccessibilityEvent e) {}
     @Override public void onInterrupt() { stop(); }
@@ -27,11 +28,18 @@ public class DrawService extends AccessibilityService {
     @Override protected void onServiceConnected() {
         wm = (WindowManager) getSystemService(WINDOW_SERVICE);
         panel = new LinearLayout(this);
+        android.content.SharedPreferences sp = getSharedPreferences("a", MODE_PRIVATE);
+        if (sp.contains("l")) area = new RectF(sp.getFloat("l", 0), sp.getFloat("t", 0), sp.getFloat("r", 0), sp.getFloat("b", 0));
         add("Foto", () -> startActivity(new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)));
         add("Área", this::pick);
         add("Desenhar", this::draw);
         add("Parar", this::stop);
         add("↕", null);
+        add("Pintar", this::paintImage);
+        add("P 14", () -> {
+            brush = brush == 8 ? 14 : brush == 14 ? 22 : 8;
+            ((Button) panel.getChildAt(6)).setText("P " + brush);
+        });
         WindowManager.LayoutParams p = params(-2, -2);
         p.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
         p.y = 80;
@@ -47,7 +55,7 @@ public class DrawService extends AccessibilityService {
     }
     private void add(String text, Runnable r) {
         Button b = new Button(this);
-        b.setText(text); b.setAllCaps(false);
+        b.setText(text); b.setAllCaps(false); b.setTextSize(11); b.setPadding(16, 0, 16, 0);
         b.setMinWidth(0); b.setMinimumWidth(0);
         if (r != null) b.setOnClickListener(v -> r.run());
         panel.addView(b);
@@ -80,7 +88,10 @@ public class DrawService extends AccessibilityService {
                 if (e.getAction() == MotionEvent.ACTION_UP) {
                     RectF r = new RectF(rx, ry, e.getRawX(), e.getRawY());
                     r.sort();
-                    if (r.width() > 50 && r.height() > 50) { area = r; closePicker(); say("Área marcada"); }
+                    if (r.width() > 300 && r.height() > 300) { area = r; closePicker();
+                        getSharedPreferences("a", MODE_PRIVATE).edit().putFloat("l", r.left).putFloat("t", r.top)
+                            .putFloat("r", r.right).putFloat("b", r.bottom).apply(); say("Área marcada"); }
+                    else say("Área pequena demais. Arraste um retângulo maior");
                 }
                 return true;
             }
@@ -101,20 +112,55 @@ public class DrawService extends AccessibilityService {
         running = true;
         next(lines, 0, job, s, area.centerX() - w * s / 2, area.centerY() - h * s / 2);
     }
+    // pinta em linhas horizontais: quanto mais escuro, mais linhas
+    private void paintImage() {
+        if (area == null) { say("Marque a área primeiro"); return; }
+        Bitmap src = BitmapFactory.decodeFile(getFileStreamPath("foto").getPath());
+        if (src == null) { say("Escolha uma foto primeiro"); return; }
+        stop(); closePicker();
+        float k = Math.min(area.width() / src.getWidth(), area.height() / src.getHeight());
+        int w = Math.max(1, (int) (src.getWidth() * k / brush)), h = Math.max(1, (int) (src.getHeight() * k / brush));
+        Bitmap b = Bitmap.createScaledBitmap(src, w, h, true);
+        int[] limit = {200, 80, 140, 50};
+        List<List<int[]>> lines = new ArrayList<>();
+        for (int y = 0; y < h; y++) {
+            int start = -1;
+            for (int n = 0; n <= w; n++) {
+                int x = y % 2 == 0 ? n : w - n;
+                int px = y % 2 == 0 ? x : x - 1;
+                boolean dark = false;
+                if (n < w) {
+                    int c = b.getPixel(px, y);
+                    dark = Color.alpha(c) > 128 && .3f * Color.red(c) + .59f * Color.green(c) + .11f * Color.blue(c) < limit[y % 4];
+                }
+                if (dark && start < 0) start = x;
+                if (!dark && start >= 0) {
+                    lines.add(Arrays.asList(new int[]{start, y}, new int[]{x, y}));
+                    start = -1;
+                }
+            }
+        }
+        if (lines.isEmpty()) { say("Nada escuro para pintar"); return; }
+        say(lines.size() + " traços. Não toque na tela");
+        running = true;
+        next(lines, 0, job, brush, area.centerX() - w * brush / 2f, area.centerY() - h * brush / 2f + brush / 2f);
+    }
     private void next(List<List<int[]>> lines, int i, int id, float s, float dx, float dy) {
         if (!running || id != job) return;
         if (i >= lines.size()) { running = false; say("Desenho pronto"); return; }
         List<int[]> l = lines.get(i);
         Path path = new Path();
         path.moveTo(dx + l.get(0)[0] * s, dy + l.get(0)[1] * s);
-        for (int n = 3; n < l.size(); n += 3) path.lineTo(dx + l.get(n)[0] * s, dy + l.get(n)[1] * s);
+        for (int n = 2; n < l.size(); n += 2) path.lineTo(dx + l.get(n)[0] * s, dy + l.get(n)[1] * s);
         int[] end = l.get(l.size() - 1);
         path.lineTo(dx + end[0] * s, dy + end[1] * s);
         GestureDescription g = new GestureDescription.Builder()
-            .addStroke(new GestureDescription.StrokeDescription(path, 0, Math.min(5000, 60 + l.size() * 8))).build();
+            .addStroke(new GestureDescription.StrokeDescription(path, 0, Math.min(8000, 250 + l.size() * 20))).build();
         boolean ok = dispatchGesture(g, new GestureResultCallback() {
-            @Override public void onCompleted(GestureDescription d) { next(lines, i + 1, id, s, dx, dy); }
-            @Override public void onCancelled(GestureDescription d) { stop(); }
+            @Override public void onCompleted(GestureDescription d) {
+                panel.postDelayed(() -> next(lines, i + 1, id, s, dx, dy), 150);
+            }
+            @Override public void onCancelled(GestureDescription d) { stop(); say("Desenho interrompido. Não toque na tela enquanto desenha"); }
         }, null);
         if (!ok) { stop(); say("O celular recusou o toque"); }
     }
@@ -138,7 +184,7 @@ public class DrawService extends AccessibilityService {
         }
         boolean[] e = new boolean[w * h];
         for (int k = w; k < w * h - w; k++)
-            e[k] = m[k] > 110 && m[k] >= m[k - dir[k]] && m[k] > m[k + dir[k]];
+            e[k] = m[k] > 80 && m[k] >= m[k - dir[k]] && m[k] > m[k + dir[k]];
         List<List<int[]>> found = new ArrayList<>(), out = new ArrayList<>();
         for (int k = 0; k < e.length; k++) if (e[k]) {
             e[k] = false;

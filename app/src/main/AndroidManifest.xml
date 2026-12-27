@@ -1,5 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-  <application android:label="Desenhador" android:theme="@android:style/Theme.DeviceDefault">
+  <application android:icon="@drawable/icone" android:label="Desenhador" android:theme="@android:style/Theme.DeviceDefault">
     <activity android:name=".MainActivity" android:exported="true">
       <intent-filter>
         <action android:name="android.intent.action.MAIN"/>
